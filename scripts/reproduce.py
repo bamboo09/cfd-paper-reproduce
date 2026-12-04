@@ -76,6 +76,43 @@ def compare(metrics, reference, computed):
     return summaries, rows
 
 
+def comparison_status(scores):
+    decisions = [item["passed"] for item in scores.values()]
+    if False in decisions:
+        return "outside_tolerance"
+    if None in decisions:
+        return "compared"
+    return "within_tolerance"
+
+
+def outcome(record, rows, out):
+    status = record["status"]
+    print(LABELS[status] + "  " + str(out / "report.md"))
+    if "metrics" not in record:
+        print(record["error"])
+        return 3 if status == "incomplete" else 1
+    metrics = record["metrics"]
+    marks = [item["passed"] for item in metrics.values()]
+    print(f"{len(rows)} 个参考点，{len(metrics)} 项指标；达标 {marks.count(True)} 项，"
+          f"超限 {marks.count(False)} 项，未设容差 {marks.count(None)} 项。")
+    if True in marks and (False in marks or None in marks):
+        print("达标指标：" + "、".join(key for key, score in metrics.items() if score["passed"] is True))
+    if record.get("conditional"):
+        print("本次使用替代假设，适用条件见主报告。")
+    if False in marks:
+        # Keep the console small; the complete list of samples stays in report.md.
+        shown = set()
+        for key, position, _, _, error in rows:
+            score = metrics[key]
+            if score["passed"] is False and key not in shown and abs(error) == score["max_abs"]:
+                shown.add(key)
+                where = f"（对照表位置 {position:.9g}）" if score["n"] > 1 else ""
+                print(f"{key}{where} 的最大绝对误差为 {score['max_abs']:.6g}，"
+                      f"上限为 {score['limit']:.6g}。")
+        return 2
+    return 0
+
+
 def markdown_row(values):
     def cell(value):
         return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\r", "").replace("\n", "<br>")
@@ -183,9 +220,7 @@ def run(case, out, in_place=False):
             writer.writerow(("metric", "position", "reference", "computed", "signed_error"))
             writer.writerows(rows)
         manifest["metrics"] = scores
-        flags = [entry["passed"] for entry in scores.values()]
-        manifest["status"] = ("outside_tolerance" if False in flags else
-                              "compared" if None in flags else "within_tolerance")
+        manifest["status"] = comparison_status(scores)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
         msg = str(exc)
         for path, label in replacements:
@@ -223,8 +258,7 @@ def run(case, out, in_place=False):
     manifest["files_sha256"] = {p.name: digest(p) for p in files}
     manifest["data_sha256"] = checksums(data)
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False) + "\n")
-    print(f"{LABELS[manifest['status']]}  {out / 'report.md'}")
-    return {"failed": 1, "outside_tolerance": 2, "incomplete": 3}.get(manifest["status"], 0)
+    return outcome(manifest, rows, out)
 
 
 def verify(out):
@@ -238,14 +272,37 @@ def verify(out):
             or digest(out / "reproduce.py") != record["runner_sha256"]
             or {f: digest(out / f) for f in files if (out / f).exists()} != record["files_sha256"]):
         raise ValueError("文件与记录指纹不一致")
-    if "metrics" in record:
-        metrics = json.loads((inputs / "case.json").read_text())["metrics"]
-        scores, _ = compare(metrics, series(inputs / "reference.csv", metrics),
-                            series(out / "data/profiles.csv", metrics))
-        if scores != record["metrics"]:
-            raise ValueError("重算误差与运行记录不一致")
-    print("文件已核对，原运行状态：" + LABELS[record["status"]])
-    return {"failed": 1, "outside_tolerance": 2, "incomplete": 3}.get(record["status"], 0)
+    status = record["status"]
+    rows = []
+    completed = status in {"compared", "within_tolerance", "outside_tolerance"}
+    if status not in LABELS or completed != ("metrics" in record):
+        raise ValueError("运行状态与指标记录不一致")
+    if completed:
+        recipe = json.loads((inputs / "case.json").read_text())
+        validate(recipe)
+        conditions = [c["status"] for c in recipe["conditions"]]
+        if ("待确认" in conditions or ("替代假设" in conditions) != record.get("conditional")
+                or record.get("solver_exit_code") != 0 or "error" in record):
+            raise ValueError("完成状态与求解记录或工况条件不一致")
+        metrics = recipe["metrics"]
+        scores, rows = compare(metrics, series(inputs / "reference.csv", metrics),
+                               series(out / "data/profiles.csv", metrics))
+        if scores != record["metrics"] or comparison_status(scores) != status:
+            raise ValueError("重算误差或容差结论与运行记录不一致")
+        with (out / "comparison.csv").open(encoding="utf-8", newline="") as stream:
+            reader = csv.reader(stream)
+            if next(reader, []) != ["metric", "position", "reference", "computed", "signed_error"]:
+                raise ValueError("逐点误差表表头不符")
+            for key, *values in rows:
+                row = next(reader, [])
+                if not row or row[0] != key or list(map(float, row[1:])) != values:
+                    raise ValueError("逐点误差表与重新计算的结果不一致")
+            if next(reader, None) is not None:
+                raise ValueError("逐点误差表含多余记录")
+    elif not record.get("error") or (out / "comparison.csv").exists():
+        raise ValueError("未完成状态缺少错误记录或与已生成的比较表冲突")
+    print("已在原目录核对记录。")
+    return outcome(record, rows, out)
 
 
 def main():
