@@ -1,0 +1,4 @@
+interface:
+  display_name: "流体力学论文算例复现"
+  short_description: "从论文图表提取工况，实际求解算例，按发表数据量化复现误差"
+  default_prompt: "使用 $cfd-paper-reproduce 复现这篇论文指定的工况和图表，并给出逐点误差与重跑命令。"

@@ -1,0 +1,18 @@
+{
+  "paper": "U. Ghia, K. N. Ghia & C. T. Shin (1982), High-Re solutions for incompressible flow using the Navier–Stokes equations and a multigrid method",
+  "source": "https://doi.org/10.1016/0021-9991(82)90058-4",
+  "target": "Tables I–II, Re=100，两条几何中心线的无量纲速度剖面",
+  "conditions": [
+    {"status":"原文给定","item":"二维不可压缩方腔、等速向右运动顶盖，其余三壁静止无滑移；Re=100。以边长和盖速无量纲化。","source":"论文 driven cavity 问题描述、Tables I–II，Re=100 列"},
+    {"status":"原文给定","item":"表 I 在 x/L=0.5 取 u/U，表 II 在 y/L=0.5 取 v/U；位置沿相应坐标由 0 到 1。","source":"Tables I–II 表题、坐标列；公布的小数坐标用于比较"},
+    {"status":"推算","item":"取 L=U=1 后，无量纲动黏度为 1/Re=0.01。","source":"Re=UL/ν"},
+    {"status":"本次实现","item":"均匀方格、静止初场；中心差分涡量输运、显式伪时间推进、正弦基求解流函数泊松方程、Thom 壁涡量公式。两个角点速度取零。与原文多重网格求解算法有差异。","source":"solve.py、settings；网格、迭代上限和稳态阈值为本次选择"}
+  ],
+  "settings": {"reynolds":100, "nodes_per_side":65, "max_steps":40000, "max_abs_vorticity_rhs":0.00001},
+  "metrics": {
+    "u_vertical":{"definition":"竖直中心线 u/U 对 y/L","unit":"1","max_abs_error":0.02},
+    "v_horizontal":{"definition":"水平中心线 v/U 对 x/L","unit":"1","max_abs_error":0.02}
+  },
+  "tolerance_source":"本项目预设工程判据：每条剖面的最大绝对偏差不超过顶盖速度的 2%。论文未规定此容差。",
+  "reference_source":"Ghia et al., Tables I–II, Re=100；交叉核对 Sandia SIERRA/Fuego Verification Manual, Table 22.1-1, https://www.osti.gov/servlets/purl/2547076"
+}
